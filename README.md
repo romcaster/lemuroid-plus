@@ -2,6 +2,8 @@
 
 An unofficial build of [Lemuroid](https://github.com/Swordfish90/Lemuroid) that **actually finds your ROMs on Android TV** — including Chromecast with Google TV.
 
+![Lemuroid + running on Chromecast with Google TV — recent games and console systems found by the whole-disk scan](screenshot.png)
+
 ## The problem this fixes
 
 On Android TV, stock Lemuroid only scans its own private folder. Games you copy to a USB drive, to `Download`, or anywhere else on the device stay **invisible**. And because Android 11+ locks storage down (scoped storage), Android TV has no working folder picker either — so there's no way to point Lemuroid at your ROMs. You're stuck.
