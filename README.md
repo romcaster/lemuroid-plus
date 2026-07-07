@@ -4,6 +4,8 @@ An unofficial build of [Lemuroid](https://github.com/Swordfish90/Lemuroid) that 
 
 ![Lemuroid + on Chromecast with Google TV — game systems (Arcade, Atari 2600, Nintendo, PlayStation) found by the whole-disk scan](screenshot.png)
 
+![Street Fighter II': Champion Edition running on the Chromecast via the FBNeo arcade core — a ROM dropped on the USB drive and picked up by the scan](screenshot-game.png)
+
 ## The problem this fixes
 
 On Android TV, stock Lemuroid only scans its own private folder. Games you copy to a USB drive, to `Download`, or anywhere else on the device stay **invisible**. And because Android 11+ locks storage down (scoped storage), Android TV has no working folder picker either — so there's no way to point Lemuroid at your ROMs. You're stuck.
