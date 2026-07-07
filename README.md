@@ -2,7 +2,7 @@
 
 An unofficial build of [Lemuroid](https://github.com/Swordfish90/Lemuroid) that **actually finds your ROMs on Android TV** — including Chromecast with Google TV.
 
-![Lemuroid + running on Chromecast with Google TV — recent games and console systems found by the whole-disk scan](screenshot.png)
+![Lemuroid + on Chromecast with Google TV — game systems (Arcade, Atari 2600, Nintendo, PlayStation) found by the whole-disk scan](screenshot.png)
 
 ## The problem this fixes
 
