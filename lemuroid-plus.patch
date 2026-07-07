@@ -1,0 +1,219 @@
+diff --git a/lemuroid-app/build.gradle.kts b/lemuroid-app/build.gradle.kts
+index 741cef4..2c2bdec 100644
+--- a/lemuroid-app/build.gradle.kts
++++ b/lemuroid-app/build.gradle.kts
+@@ -101,7 +101,7 @@ android {
+         getByName("debug") {
+             applicationIdSuffix = ".debug"
+             versionNameSuffix = "-DEBUG"
+-            resValue("string", "lemuroid_name", "LemuroiDebug")
++            resValue("string", "lemuroid_name", "Lemuroid +")
+         }
+     }
+ 
+diff --git a/lemuroid-app/src/debug/res/values/material-colors.xml b/lemuroid-app/src/debug/res/values/material-colors.xml
+index 4f8c4e4..a49b7cd 100644
+--- a/lemuroid-app/src/debug/res/values/material-colors.xml
++++ b/lemuroid-app/src/debug/res/values/material-colors.xml
+@@ -1,6 +1,6 @@
+ <resources>
+-    <color name="main_color">#f44336</color>
+-    <color name="main_color_light">#ef9a9a</color>
++    <color name="main_color">#00c64e</color>
++    <color name="main_color_light">#9de3aa</color>
+ 
+     <!-- Generated using material color builder -->
+     <color name="md_theme_light_primary">#BB1614</color>
+diff --git a/lemuroid-app/src/main/AndroidManifest.xml b/lemuroid-app/src/main/AndroidManifest.xml
+index ed9b150..8e5426c 100644
+--- a/lemuroid-app/src/main/AndroidManifest.xml
++++ b/lemuroid-app/src/main/AndroidManifest.xml
+@@ -19,6 +19,7 @@
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
++    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+     <uses-permission android:name="android.permission.VIBRATE" />
+     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
+index 8c96b62..adf54e6 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
+@@ -3,7 +3,11 @@ package com.swordfish.lemuroid.app.mobile.feature.main
+ import android.app.Activity
+ import android.content.Intent
+ import android.graphics.Color
++import android.net.Uri
++import android.os.Build
+ import android.os.Bundle
++import android.os.Environment
++import android.provider.Settings
+ import androidx.activity.SystemBarStyle
+ import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
+@@ -115,6 +119,8 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity {
+         )
+         super.onCreate(savedInstanceState)
+ 
++        ensureAllFilesAccessIfNeeded()
++
+         GlobalScope.safeLaunch {
+             reviewManager.initialize(applicationContext)
+         }
+@@ -125,6 +131,24 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity {
+         }
+     }
+ 
++    // On Android 11+ a full-disk ROM scan needs "All files access", which can't be granted via a
++    // normal permission dialog — send the user to the system settings screen (with a fallback).
++    private fun ensureAllFilesAccessIfNeeded() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
++        if (Environment.isExternalStorageManager()) return
++        try {
++            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
++            intent.data = Uri.fromParts("package", packageName, null)
++            startActivity(intent)
++        } catch (e: Exception) {
++            try {
++                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
++            } catch (ignored: Exception) {
++                // No All-files-access screen on this device; grant via adb instead.
++            }
++        }
++    }
++
+     @OptIn(ExperimentalMaterial3Api::class)
+     @Composable
+     private fun MainScreen(navController: NavHostController) {
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt
+index db2c026..6c02e9a 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt
+@@ -227,7 +227,8 @@ class TVHomeFragment : BrowseSupportFragment() {
+                 add(TVSetting(TVSettingType.RESCAN, !indexInProgress))
+             }
+ 
+-            add(TVSetting(TVSettingType.CHOOSE_DIRECTORY, !indexInProgress))
++            // Folder picker relies on the system SAF chooser, which Android TV lacks — the whole-disk
++            // scan replaces it, so the tile is hidden to avoid the dead "no app to handle" error.
+             add(TVSetting(TVSettingType.SETTINGS, !indexInProgress))
+         }
+     }
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt
+index b28fd7a..e117bc0 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt
+@@ -4,7 +4,11 @@ import android.Manifest
+ import android.app.Activity
+ import android.content.Intent
+ import android.content.pm.PackageManager
++import android.net.Uri
++import android.os.Build
+ import android.os.Bundle
++import android.os.Environment
++import android.provider.Settings
+ import android.view.View
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.core.content.ContextCompat
+@@ -62,6 +66,25 @@ class MainTVActivity : BaseTVActivity(), BusyActivity {
+         }
+ 
+         ensureLegacyStoragePermissionsIfNeeded()
++        ensureAllFilesAccessIfNeeded()
++    }
++
++    // On Android 11+ a full-disk ROM scan needs "All files access". We can't request it with a
++    // normal permission dialog — send the user to the system settings screen (with a fallback).
++    private fun ensureAllFilesAccessIfNeeded() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
++        if (Environment.isExternalStorageManager()) return
++        try {
++            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
++            intent.data = Uri.fromParts("package", packageName, null)
++            startActivity(intent)
++        } catch (e: Exception) {
++            try {
++                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
++            } catch (ignored: Exception) {
++                // Some Android TV builds expose no All-files-access screen; grant via adb instead.
++            }
++        }
+     }
+ 
+     override fun onActivityResult(
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
+index eb5f41b..ae41647 100644
+--- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
+@@ -21,6 +21,8 @@ package com.swordfish.lemuroid.lib.storage.local
+ 
+ import android.content.Context
+ import android.net.Uri
++import android.os.Build
++import android.os.Environment
+ import androidx.core.net.toUri
+ import androidx.leanback.preference.LeanbackPreferenceFragment
+ import com.swordfish.lemuroid.common.kotlin.extractEntryToFile
+@@ -55,7 +57,23 @@ class LocalStorageProvider(
+     override val enabledByDefault = true
+ 
+     override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> =
+-        walkDirectory(getExternalFolder() ?: directoriesManager.getInternalRomsDirectory())
++        walkDirectories(getScanRoots())
++
++    // Roots we recursively scan for games: the app's private ROMs folder (legacy behavior), an
++    // optional user-chosen folder, and — when All-Files access is granted — the whole primary
++    // shared storage so games dropped anywhere on the device are found.
++    private fun getScanRoots(): List<File> {
++        val roots = linkedSetOf<File>()
++        getExternalFolder()?.let { roots.add(it) }
++        roots.add(directoriesManager.getInternalRomsDirectory())
++        if (hasAllFilesAccess()) {
++            Environment.getExternalStorageDirectory()?.let { roots.add(it) }
++        }
++        return roots.toList()
++    }
++
++    private fun hasAllFilesAccess(): Boolean =
++        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+ 
+     override fun getStorageFile(baseStorageFile: BaseStorageFile): StorageFile? {
+         return DocumentFileParser.parseDocumentFile(context, baseStorageFile)
+@@ -67,12 +85,17 @@ class LocalStorageProvider(
+         return preferenceManager.getString(prefString, null)?.let { File(it) }
+     }
+ 
+-    private fun walkDirectory(rootDirectory: File): Flow<List<BaseStorageFile>> =
++    private fun walkDirectories(rootDirectories: List<File>): Flow<List<BaseStorageFile>> =
+         flow {
+-            val directories = mutableListOf(rootDirectory)
++            val directories = rootDirectories.toMutableList()
++            val visited = mutableSetOf<String>()
+ 
+             while (directories.isNotEmpty()) {
+                 val directory = directories.removeAt(0)
++                val canonicalPath = runCatching { directory.canonicalPath }.getOrDefault(directory.path)
++                if (!visited.add(canonicalPath)) continue
++                if (shouldSkipDirectory(directory)) continue
++
+                 val groups =
+                     directory.listFiles()
+                         ?.filterNot { it.name.startsWith(".") }
+@@ -86,6 +109,16 @@ class LocalStorageProvider(
+             }
+         }
+ 
++    // The Android/ tree on primary shared storage holds per-app sandboxes: huge, mostly
++    // inaccessible, and never contains loose ROMs. Skipping it keeps a full-disk scan sane.
++    private fun shouldSkipDirectory(directory: File): Boolean {
++        if (directory.name == "Android") {
++            val externalRoot = Environment.getExternalStorageDirectory() ?: return false
++            if (directory.parentFile?.absolutePath == externalRoot.absolutePath) return true
++        }
++        return false
++    }
++
+     // There is no need to handle anything. Data file have to be in the same directory for detection we expect them
+     // to still be there.
+     private fun getDataFile(dataFile: DataFile): File {
