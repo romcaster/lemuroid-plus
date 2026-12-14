@@ -12,7 +12,7 @@ index 741cef4..2c2bdec 100644
      }
  
 diff --git a/lemuroid-app/src/debug/res/values/material-colors.xml b/lemuroid-app/src/debug/res/values/material-colors.xml
-index 4f8c4e4..a49b7cd 100644
+index 4f8c4e4..cee54a3 100644
 --- a/lemuroid-app/src/debug/res/values/material-colors.xml
 +++ b/lemuroid-app/src/debug/res/values/material-colors.xml
 @@ -1,6 +1,6 @@
@@ -143,19 +143,20 @@ index b28fd7a..e117bc0 100644
  
      override fun onActivityResult(
 diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
-index eb5f41b..ae41647 100644
+index eb5f41b..ba3d3e3 100644
 --- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
 +++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
-@@ -21,6 +21,8 @@ package com.swordfish.lemuroid.lib.storage.local
+@@ -21,6 +21,9 @@ package com.swordfish.lemuroid.lib.storage.local
  
  import android.content.Context
  import android.net.Uri
 +import android.os.Build
 +import android.os.Environment
++import android.os.storage.StorageManager
  import androidx.core.net.toUri
  import androidx.leanback.preference.LeanbackPreferenceFragment
  import com.swordfish.lemuroid.common.kotlin.extractEntryToFile
-@@ -55,7 +57,23 @@ class LocalStorageProvider(
+@@ -55,7 +58,46 @@ class LocalStorageProvider(
      override val enabledByDefault = true
  
      override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> =
@@ -164,13 +165,36 @@ index eb5f41b..ae41647 100644
 +
 +    // Roots we recursively scan for games: the app's private ROMs folder (legacy behavior), an
 +    // optional user-chosen folder, and — when All-Files access is granted — the whole primary
-+    // shared storage so games dropped anywhere on the device are found.
++    // shared storage plus every mounted removable volume (USB drives, SD cards) so games dropped
++    // anywhere on the device are found.
 +    private fun getScanRoots(): List<File> {
 +        val roots = linkedSetOf<File>()
 +        getExternalFolder()?.let { roots.add(it) }
 +        roots.add(directoriesManager.getInternalRomsDirectory())
 +        if (hasAllFilesAccess()) {
-+            Environment.getExternalStorageDirectory()?.let { roots.add(it) }
++            roots.addAll(getVolumeRoots())
++        }
++        return roots.toList()
++    }
++
++    // Root directory of every mounted shared-storage volume: primary storage first, then
++    // removable ones like a USB drive at /storage/XXXX-XXXX.
++    private fun getVolumeRoots(): List<File> {
++        val roots = linkedSetOf<File>()
++        Environment.getExternalStorageDirectory()?.let { roots.add(it) }
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
++            val storageManager = context.getSystemService(StorageManager::class.java)
++            storageManager?.storageVolumes
++                ?.filter { it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY }
++                ?.forEach { volume ->
++                    val directory =
++                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++                            volume.directory
++                        } else {
++                            volume.uuid?.let { File("/storage", it) }
++                        }
++                    directory?.let { roots.add(it) }
++                }
 +        }
 +        return roots.toList()
 +    }
@@ -180,7 +204,7 @@ index eb5f41b..ae41647 100644
  
      override fun getStorageFile(baseStorageFile: BaseStorageFile): StorageFile? {
          return DocumentFileParser.parseDocumentFile(context, baseStorageFile)
-@@ -67,12 +85,17 @@ class LocalStorageProvider(
+@@ -67,12 +109,18 @@ class LocalStorageProvider(
          return preferenceManager.getString(prefString, null)?.let { File(it) }
      }
  
@@ -190,28 +214,29 @@ index eb5f41b..ae41647 100644
 -            val directories = mutableListOf(rootDirectory)
 +            val directories = rootDirectories.toMutableList()
 +            val visited = mutableSetOf<String>()
++            val volumeRootPaths = getVolumeRoots().map { it.absolutePath }.toSet()
  
              while (directories.isNotEmpty()) {
                  val directory = directories.removeAt(0)
 +                val canonicalPath = runCatching { directory.canonicalPath }.getOrDefault(directory.path)
 +                if (!visited.add(canonicalPath)) continue
-+                if (shouldSkipDirectory(directory)) continue
++                if (shouldSkipDirectory(directory, volumeRootPaths)) continue
 +
                  val groups =
                      directory.listFiles()
                          ?.filterNot { it.name.startsWith(".") }
-@@ -86,6 +109,16 @@ class LocalStorageProvider(
+@@ -86,6 +134,16 @@ class LocalStorageProvider(
              }
          }
  
-+    // The Android/ tree on primary shared storage holds per-app sandboxes: huge, mostly
++    // The Android/ tree at the root of each storage volume holds per-app sandboxes: huge, mostly
 +    // inaccessible, and never contains loose ROMs. Skipping it keeps a full-disk scan sane.
-+    private fun shouldSkipDirectory(directory: File): Boolean {
-+        if (directory.name == "Android") {
-+            val externalRoot = Environment.getExternalStorageDirectory() ?: return false
-+            if (directory.parentFile?.absolutePath == externalRoot.absolutePath) return true
-+        }
-+        return false
++    private fun shouldSkipDirectory(
++        directory: File,
++        volumeRootPaths: Set<String>,
++    ): Boolean {
++        if (directory.name != "Android") return false
++        return directory.parentFile?.absolutePath in volumeRootPaths
 +    }
 +
      // There is no need to handle anything. Data file have to be in the same directory for detection we expect them
