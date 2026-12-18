@@ -36,6 +36,26 @@ index ed9b150..8e5426c 100644
      <uses-permission android:name="android.permission.VIBRATE" />
      <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
      <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt
+index 670caa3..d49c9e6 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt
+@@ -52,6 +52,7 @@ import com.swordfish.lemuroid.lib.injection.PerActivity
+ import com.swordfish.lemuroid.lib.injection.PerApp
+ import com.swordfish.lemuroid.lib.library.LemuroidLibrary
+ import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
++import com.swordfish.lemuroid.lib.library.db.dao.CoverUrlFixCallback
+ import com.swordfish.lemuroid.lib.library.db.dao.GameSearchDao
+ import com.swordfish.lemuroid.lib.library.db.dao.Migrations
+ import com.swordfish.lemuroid.lib.library.metadata.GameMetadataProvider
+@@ -136,6 +137,7 @@ abstract class LemuroidApplicationModule {
+         fun retrogradeDb(app: LemuroidApplication) =
+             Room.databaseBuilder(app, RetrogradeDatabase::class.java, RetrogradeDatabase.DB_NAME)
+                 .addCallback(GameSearchDao.CALLBACK)
++                .addCallback(CoverUrlFixCallback)
+                 .addMigrations(GameSearchDao.MIGRATION, Migrations.VERSION_8_9)
+                 .fallbackToDestructiveMigration()
+                 .build()
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
 index 8c96b62..adf54e6 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
@@ -86,6 +106,65 @@ index 8c96b62..adf54e6 100644
      @OptIn(ExperimentalMaterial3Api::class)
      @Composable
      private fun MainScreen(navController: NavHostController) {
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/shortcuts/ShortcutsGenerator.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/shortcuts/ShortcutsGenerator.kt
+index 870d86a..fc72ce4 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/shortcuts/ShortcutsGenerator.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/shortcuts/ShortcutsGenerator.kt
+@@ -7,11 +7,13 @@ import android.content.pm.ShortcutManager
+ import android.graphics.Bitmap
+ import android.graphics.BitmapFactory
+ import android.graphics.drawable.Icon
++import android.net.Uri
+ import android.os.Build
+ import com.swordfish.lemuroid.app.shared.covers.CoverUtils
+ import com.swordfish.lemuroid.app.shared.deeplink.DeepLink
+ import com.swordfish.lemuroid.common.bitmap.cropToSquare
+ import com.swordfish.lemuroid.common.bitmap.toBitmap
++import com.swordfish.lemuroid.lib.library.CoverUrls
+ import com.swordfish.lemuroid.lib.library.db.entity.Game
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+@@ -51,8 +53,15 @@ class ShortcutsGenerator(
+         withContext(Dispatchers.IO) {
+             val result =
+                 runCatching {
+-                    val response = thumbnailsApi.downloadThumbnail(game.coverFrontUrl!!)
+-                    BitmapFactory.decodeStream(response.body()).cropToSquare()
++                    val coverUrl = game.coverFrontUrl!!
++                    val bitmap =
++                        if (CoverUrls.isRemote(coverUrl)) {
++                            BitmapFactory.decodeStream(thumbnailsApi.downloadThumbnail(coverUrl).body())
++                        } else {
++                            appContext.contentResolver.openInputStream(Uri.parse(coverUrl))
++                                .use { BitmapFactory.decodeStream(it) }
++                        }
++                    bitmap.cropToSquare()
+                 }
+             result.getOrElse { retrieveFallbackBitmap(game) }
+         }
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/channel/ChannelHandler.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/channel/ChannelHandler.kt
+index 76761cb..6ad0ed6 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/channel/ChannelHandler.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/channel/ChannelHandler.kt
+@@ -16,6 +16,7 @@ import androidx.tvprovider.media.tv.TvContractCompat
+ import com.swordfish.lemuroid.R
+ import com.swordfish.lemuroid.app.shared.covers.CoverUtils
+ import com.swordfish.lemuroid.app.shared.deeplink.DeepLink
++import com.swordfish.lemuroid.lib.library.CoverUrls
+ import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
+ import com.swordfish.lemuroid.lib.library.db.entity.Game
+ import kotlinx.coroutines.flow.asFlow
+@@ -136,8 +137,10 @@ class ChannelHandler(
+     }
+ 
+     private suspend fun getChannelEntry(game: Game): ChannelEntry {
++        // The TV launcher cannot read images next to the ROM, so only remote covers are used here.
+         val hasThumbnail =
+             game.coverFrontUrl
++                ?.takeIf { CoverUrls.isRemote(it) }
+                 ?.let { thumbnailsApi.thumbnailExists(it).isSuccessful }
+                 ?: false
+         return ChannelEntry(game, hasThumbnail)
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt
 index db2c026..6c02e9a 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/home/TVHomeFragment.kt
@@ -142,6 +221,275 @@ index b28fd7a..e117bc0 100644
      }
  
      override fun onActivityResult(
+diff --git a/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt b/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt
+index 82c7657..1496454 100644
+--- a/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt
++++ b/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt
+@@ -1,6 +1,7 @@
+ package com.swordfish.lemuroid.metadata.libretrodb
+ 
+ import com.swordfish.lemuroid.common.kotlin.filterNullable
++import com.swordfish.lemuroid.lib.library.CoverUrls
+ import com.swordfish.lemuroid.lib.library.GameSystem
+ import com.swordfish.lemuroid.lib.library.SystemID
+ import com.swordfish.lemuroid.lib.library.metadata.GameMetadata
+@@ -14,10 +15,6 @@ import java.util.Locale
+ 
+ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
+     GameMetadataProvider {
+-    companion object {
+-        private val THUMB_REPLACE = Regex("[&*/:`<>?\\\\|]")
+-    }
+-
+     private val sortedSystemIds: List<String> by lazy {
+         SystemID.values()
+             .map { it.dbname }
+@@ -174,10 +171,7 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
+             return null
+         }
+ 
+-        val imageType = "Named_Boxarts"
+-
+-        val thumbGameName = name.replace(THUMB_REPLACE, "_")
+-
+-        return "http://thumbnails.libretro.com/$systemName/$imageType/$thumbGameName.png"
++        // Only used as is for arcade systems; LemuroidLibrary names other covers after the ROM file.
++        return CoverUrls.build(systemName, name)
+     }
+ }
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/CoverUrls.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/CoverUrls.kt
+new file mode 100644
+index 0000000..dc0e210
+--- /dev/null
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/CoverUrls.kt
+@@ -0,0 +1,65 @@
++package com.swordfish.lemuroid.lib.library
++
++import okhttp3.HttpUrl
++
++/**
++ * Builds cover URLs for the libretro-thumbnails mirror on GitHub
++ * (raw.githubusercontent.com/libretro-thumbnails), since thumbnails.libretro.com no longer serves them.
++ *
++ * Covers are looked up by the ROM file name without extension, which matches the libretro-thumbnails
++ * naming when ROMs are named after the libretro (No-Intro) catalog. The database name is not reliable:
++ * a ROM can match a TOSEC entry such as "Mega Man 2 (Capcom) (USA)", which has no thumbnail.
++ */
++object CoverUrls {
++    private const val HOST = "raw.githubusercontent.com"
++    private const val LEGACY_PREFIX = "http://thumbnails.libretro.com/"
++    private const val IMAGE_TYPE = "Named_Boxarts"
++    private val THUMB_REPLACE = Regex("[&*/:`<>?\\\\|]")
++
++    // Arcade ROMs are named after short set names (e.g. sf2ce.zip), so keep the database name there.
++    private val USE_DATABASE_NAME = setOf(SystemID.FBNEO, SystemID.MAME2003PLUS)
++
++    /**
++     * The cover URL for a game.
++     * [databaseUrl] is the URL computed from the libretro database name, used for arcade systems.
++     */
++    fun forGame(
++        systemId: String,
++        fileName: String,
++        databaseUrl: String?,
++    ): String? {
++        val system = SystemID.entries.firstOrNull { it.dbname == systemId }
++        if (system == null || system in USE_DATABASE_NAME) {
++            return migrateLegacyUrl(databaseUrl)
++        }
++        return build(GameSystem.findById(systemId).libretroFullName, fileName.substringBeforeLast('.'))
++    }
++
++    fun build(
++        libretroSystemName: String,
++        gameName: String,
++    ): String {
++        return HttpUrl.Builder()
++            .scheme("https")
++            .host(HOST)
++            .addPathSegment("libretro-thumbnails")
++            .addPathSegment(libretroSystemName.replace(' ', '_'))
++            .addPathSegment("master")
++            .addPathSegment(IMAGE_TYPE)
++            .addPathSegment(gameName.replace(THUMB_REPLACE, "_") + ".png")
++            .build()
++            .toString()
++    }
++
++    /** True for covers fetched over the network, false for images found next to the ROM. */
++    fun isRemote(url: String?): Boolean = url != null && (url.startsWith("http://") || url.startsWith("https://"))
++
++    /** Rewrites a URL stored by older builds (thumbnails.libretro.com) to the GitHub mirror. */
++    private fun migrateLegacyUrl(url: String?): String? {
++        if (url == null || !url.startsWith(LEGACY_PREFIX)) return url
++        val path = url.removePrefix(LEGACY_PREFIX)
++        val separator = "/$IMAGE_TYPE/"
++        if (!path.contains(separator)) return url
++        return build(path.substringBefore(separator), path.substringAfter(separator).removeSuffix(".png"))
++    }
++}
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/LemuroidLibrary.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/LemuroidLibrary.kt
+index 554dcf4..fee347e 100644
+--- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/LemuroidLibrary.kt
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/LemuroidLibrary.kt
+@@ -135,7 +135,12 @@ class LemuroidLibrary(
+     ) {
+         val updatedGames =
+             entries
+-                .map { it.game.copy(lastIndexedAt = startedAtMs) }
++                .map {
++                    it.game.copy(
++                        lastIndexedAt = startedAtMs,
++                        coverFrontUrl = coverForExistingGame(it.file, it.game),
++                    )
++                }
+ 
+         updatedGames
+             .forEach { Timber.d("Updating game: $it") }
+@@ -143,6 +148,20 @@ class LemuroidLibrary(
+         retrogradedb.gameDao().update(updatedGames)
+     }
+ 
++    /**
++     * An image next to the ROM always wins. If the game used such an image and it is gone, fall back to
++     * the libretro-thumbnails URL. Arcade covers come from the database and cannot be rebuilt here, so
++     * those games get no cover until the next full rescan.
++     */
++    private fun coverForExistingGame(
++        file: GroupedStorageFiles,
++        game: Game,
++    ): String? {
++        file.coverFile?.let { return it.uri.toString() }
++        if (game.coverFrontUrl == null || CoverUrls.isRemote(game.coverFrontUrl)) return game.coverFrontUrl
++        return CoverUrls.forGame(game.systemId, game.fileName, null)
++    }
++
+     private fun updateDataFiles(
+         entries: List<ScanEntry.GameFile>,
+         startedAtMs: Long,
+@@ -301,7 +320,9 @@ class LemuroidLibrary(
+             title = gameMetadata.name ?: groupedStorageFile.primaryFile.name,
+             systemId = gameSystem.id.dbname,
+             developer = gameMetadata.developer,
+-            coverFrontUrl = gameMetadata.thumbnail,
++            coverFrontUrl =
++                groupedStorageFile.coverFile?.uri?.toString()
++                    ?: CoverUrls.forGame(gameSystem.id.dbname, fileName, gameMetadata.thumbnail),
+             lastIndexedAt = lastIndexedAt,
+         )
+     }
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/StorageFilesMerger.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/StorageFilesMerger.kt
+index 4e01f6b..b25af16 100644
+--- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/StorageFilesMerger.kt
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/StorageFilesMerger.kt
+@@ -22,9 +22,42 @@ object StorageFilesMerger {
+         mergeM3UPlaylists(allFiles, storageProvider)
+         removeInvalidM3UPlaylists(allFiles, storageProvider)
+ 
+-        return allFiles.map { GroupedStorageFiles(it.key, it.value) }
++        return attachCoverFiles(allFiles.map { GroupedStorageFiles(it.key, it.value) })
+     }
+ 
++    /**
++     * Attaches an image in the same directory to each game whose primary file has the same name, either
++     * without its extension ("Game.png" for "Game.nes") or with it ("Game.nes.png"). Matching ignores
++     * case. Matched images are taken out of the file list; other images are left as they were.
++     */
++    private fun attachCoverFiles(groups: List<GroupedStorageFiles>): List<GroupedStorageFiles> {
++        val (imageGroups, romGroups) = groups.partition { it.dataFiles.isEmpty() && isCoverImage(it.primaryFile) }
++        if (imageGroups.isEmpty()) return groups
++
++        val imagesByName = imageGroups.map { it.primaryFile }.groupBy { it.extensionlessName.lowercase() }
++        val usedImages = mutableSetOf<BaseStorageFile>()
++
++        val romsWithCovers =
++            romGroups.map { group ->
++                val primaryFile = group.primaryFile
++                val cover =
++                    listOf(primaryFile.name, primaryFile.extensionlessName)
++                        .map { it.lowercase() }
++                        .firstNotNullOfOrNull { name ->
++                            imagesByName[name]?.minByOrNull { COVER_EXTENSIONS.indexOf(it.extension.lowercase()) }
++                        }
++                cover?.let { usedImages += it }
++                group.copy(coverFile = cover)
++            }
++
++        return romsWithCovers + imageGroups.filter { it.primaryFile !in usedImages }
++    }
++
++    private fun isCoverImage(file: BaseStorageFile) = file.extension.lowercase() in COVER_EXTENSIONS
++
++    /** Image extensions accepted as covers, in order of preference. */
++    private val COVER_EXTENSIONS = listOf("png", "jpg", "jpeg", "webp")
++
+     private fun removeInvalidM3UPlaylists(
+         allFiles: MutableMap<BaseStorageFile, List<BaseStorageFile>>,
+         storageProvider: StorageProvider,
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/db/dao/CoverUrlFixCallback.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/db/dao/CoverUrlFixCallback.kt
+new file mode 100644
+index 0000000..9bebe49
+--- /dev/null
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/db/dao/CoverUrlFixCallback.kt
+@@ -0,0 +1,45 @@
++package com.swordfish.lemuroid.lib.library.db.dao
++
++import androidx.room.RoomDatabase
++import androidx.sqlite.db.SupportSQLiteDatabase
++import com.swordfish.lemuroid.lib.library.CoverUrls
++import timber.log.Timber
++
++/**
++ * Recomputes every game's cover URL with [CoverUrls] when the database opens, so games indexed by
++ * older builds (thumbnails.libretro.com, or covers named after the database title) are fixed without
++ * a rescan. Only rows whose URL changes are written, so after the first run this is a single read.
++ * Covers taken from an image next to the ROM (file:// or content:// URLs) are left alone.
++ */
++object CoverUrlFixCallback : RoomDatabase.Callback() {
++    override fun onOpen(db: SupportSQLiteDatabase) {
++        super.onOpen(db)
++        try {
++            val updates = mutableListOf<Pair<Long, String?>>()
++            db.query("SELECT id, systemId, fileName, coverFrontUrl FROM games").use { cursor ->
++                while (cursor.moveToNext()) {
++                    val current = if (cursor.isNull(3)) null else cursor.getString(3)
++                    if (current != null && !CoverUrls.isRemote(current)) continue
++                    val updated = CoverUrls.forGame(cursor.getString(1), cursor.getString(2), current)
++                    if (updated != current) {
++                        updates += cursor.getLong(0) to updated
++                    }
++                }
++            }
++            if (updates.isEmpty()) return
++
++            db.beginTransaction()
++            try {
++                updates.forEach { (id, url) ->
++                    db.execSQL("UPDATE games SET coverFrontUrl = ? WHERE id = ?", arrayOf<Any?>(url, id))
++                }
++                db.setTransactionSuccessful()
++            } finally {
++                db.endTransaction()
++            }
++            Timber.i("Updated ${updates.size} cover URLs")
++        } catch (e: Exception) {
++            Timber.e(e, "Failed to update cover URLs")
++        }
++    }
++}
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/GroupedStorageFiles.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/GroupedStorageFiles.kt
+index c493e78..758e7be 100644
+--- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/GroupedStorageFiles.kt
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/GroupedStorageFiles.kt
+@@ -3,6 +3,8 @@ package com.swordfish.lemuroid.lib.storage
+ data class GroupedStorageFiles(
+     val primaryFile: BaseStorageFile,
+     val dataFiles: List<BaseStorageFile>,
++    /** An image next to the primary file with the same name, used as the game's cover. */
++    val coverFile: BaseStorageFile? = null,
+ ) {
+     fun allFiles() = listOf(primaryFile) + dataFiles
+ }
 diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
 index eb5f41b..ba3d3e3 100644
 --- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt

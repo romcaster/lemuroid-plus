@@ -14,6 +14,8 @@ This build fixes exactly that.
 
 - **Whole-disk ROM scan.** With "All files access" granted, it scans your entire shared storage (skipping the `Android/` system folder). Drop ROMs *anywhere* — internal, USB drive, `Download` — hit **Scan (↻)**, done.
 - **Removed the dead "choose folder" tile** on the TV home screen. Android TV has no system folder picker, so that button just threw an error — the whole-disk scan replaces it.
+- **Game covers work again.** Lemuroid loads box art from `thumbnails.libretro.com`, which now returns 404 for every image — so stock Lemuroid shows blank tiles. This build loads covers from libretro's official GitHub mirror ([libretro-thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails)), matched by **ROM file name**. Games already in your library are fixed automatically the first time the app starts.
+- **Your own covers.** Put an image next to a game with the same name (`River_Raid.a26` + `River_Raid.png`) and it becomes that game's cover. Works offline and for games with no cover in the catalog.
 - **Renamed "Lemuroid +"** and installs as a separate app id (`com.swordfish.lemuroid.debug`), so it lives happily **alongside** the official Lemuroid.
 
 Everything else is stock upstream Lemuroid — same emulators, same cores, same UI, same look.
@@ -44,6 +46,13 @@ Then open **Lemuroid +**, put ROMs anywhere on the device, and hit **Scan (↻)*
 - **Arcade (FBNeo / MAME) is picky:** the game must sit in a path containing `fbneo` (or `mame2003plus`) **and** have a database-correct name, e.g. `.../fbneo/robocop.zip`.
 - New games appear after **Scan (↻)** from the home screen — restarting the app does **not** rescan.
 
+## Covers
+
+- Covers need an internet connection on the TV.
+- **Consoles:** the cover is looked up by the ROM's file name, so name ROMs after the libretro (No-Intro) catalog, e.g. `Super Mario Bros. (World).nes`. Files with made-up names get no automatic cover.
+- **Arcade (FBNeo / MAME):** the cover comes from the game database, so `robocop.zip` gets one as long as the set is recognized.
+- **Your own image:** same folder, same name as the game file (for a zipped game, the `.zip` name): `vssmb.zip` + `vssmb.png`. Accepted: `png`, `jpg`, `jpeg`, `webp`. Then hit **Scan (↻)**. Your image always wins over the downloaded cover.
+
 ## Build from source
 
 This is upstream Lemuroid plus a small patch ([`lemuroid-plus.patch`](lemuroid-plus.patch)).
@@ -52,5 +61,7 @@ This is upstream Lemuroid plus a small patch ([`lemuroid-plus.patch`](lemuroid-p
 - Apply `lemuroid-plus.patch`, then build the `assembleFreeBundleDebug` variant (JDK 17, Android SDK 35). See Lemuroid's own build docs for the toolchain setup.
 
 ## License & credit
+
+The cover fix (GitHub mirror + your own cover images) was written by **[Tor Anders Gustavsen (@toragustavsen)](https://github.com/toragustavsen/lemuroid-plus)** — thank you! It is included here unchanged.
 
 Lemuroid is created by [Filippo Scognamiglio (Swordfish90)](https://github.com/Swordfish90) and licensed under **GPL-3.0**. This is an **unofficial community build**, not affiliated with or endorsed by the original author. It stays under GPL-3.0 — see [LICENSE](LICENSE). The complete corresponding source is the upstream commit above plus `lemuroid-plus.patch`.
